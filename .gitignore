@@ -36,3 +36,7 @@ coverage/
 
 # Misc
 *.log
+
+# AI Agent Framework
+.claude/
+AGENTS.md
