@@ -54,6 +54,12 @@ export const formatCalendarDate = (date) => {
 // ================================
 
 /**
+ * Formatea un monto en pesos mexicanos
+ */
+export const formatMoney = (value) =>
+  Number(value || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
+
+/**
  * Formatea porcentaje
  * @param {number} value - Valor a formatear
  * @param {number} decimals - Decimales

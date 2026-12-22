@@ -1,3 +1,4 @@
+import { LEAGUE_LOGO, LEAGUE_NAME } from '../../config/branding'
 import { Link } from 'react-router-dom'
 import { Calendar, Users, Trophy, ArrowRight, TrendingUp, ClipboardList, MapPin, Award, Clock, ChevronRight } from 'lucide-react'
 import { useState, useEffect } from 'react'
@@ -102,13 +103,15 @@ export default function HomePage() {
       <section className="relative bg-gradient-to-br from-gray-900 via-gray-800 to-primary-900 rounded-2xl overflow-hidden">
         <div className="absolute inset-0 opacity-5">
           <div className="absolute top-10 right-10 w-64 h-64 rounded-full bg-primary-500 blur-3xl"></div>
-          <div className="absolute bottom-0 left-20 w-48 h-48 rounded-full bg-yellow-500 blur-3xl"></div>
+          <div className="absolute bottom-0 left-20 w-48 h-48 rounded-full bg-orange-500 blur-3xl"></div>
         </div>
         <div className="relative px-8 py-12 md:py-14">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-            <div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-6">
+              <img src={LEAGUE_LOGO} alt={LEAGUE_NAME} className="w-32 h-32 md:w-40 md:h-40 object-contain shrink-0" />
+              <div>
               <h1 className="text-3xl md:text-4xl font-display text-white mb-3">
-                LIGA DE BASQUETBOL
+                {LEAGUE_NAME}
               </h1>
               {torneoActivo ? (
                 <div className="space-y-2">
@@ -138,6 +141,7 @@ export default function HomePage() {
                   Sigue todos los partidos, estadísticas y resultados.
                 </p>
               )}
+              </div>
             </div>
             <div className="flex flex-wrap gap-3">
               <Link to="/calendario" className="btn-primary">

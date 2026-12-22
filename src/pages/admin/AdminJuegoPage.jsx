@@ -134,6 +134,8 @@ export default function AdminJuegoPage() {
 
   const puntosLocal = calculateTeamPoints(statsLocal)
   const puntosVisitante = calculateTeamPoints(statsVisitante)
+  // Los playoffs se suspenden cuando un equipo esta congelado por pagos pendientes
+  const congelado = juego.fase_juego === 'playoff' && juego.estado === 'suspendido'
 
   return (
     <div className="space-y-6">
@@ -146,6 +148,12 @@ export default function AdminJuegoPage() {
           <p className="text-gray-500">{formatDate(juego.fecha)} - {formatTime(juego.fecha)}</p>
         </div>
       </div>
+
+      {congelado && (
+        <div className="bg-red-50 text-red-700 rounded-lg p-4 text-sm">
+          Este juego está suspendido porque un equipo tiene pagos pendientes. Confirma su pago en la pestaña Pagos del torneo para poder registrarlo.
+        </div>
+      )}
 
       {/* Marcador */}
       <div className="card p-6">
@@ -167,7 +175,7 @@ export default function AdminJuegoPage() {
           <div>
             <p className="font-display text-5xl">{puntosLocal} - {puntosVisitante}</p>
             <span className={`badge mt-2 ${juego.estado === 'finalizado' ? 'badge-success' : 'badge-warning'}`}>
-              {juego.estado === 'finalizado' ? 'Finalizado' : 'En registro'}
+              {juego.estado === 'finalizado' ? 'Finalizado' : congelado ? 'Suspendido' : 'En registro'}
             </span>
           </div>
           <div className="flex flex-col items-center gap-2">
@@ -197,7 +205,7 @@ export default function AdminJuegoPage() {
           jugadores={jugadoresLocal}
           stats={statsLocal}
           onUpdate={(jId, field, val) => updateStat(jId, field, val, true)}
-          disabled={juego.estado === 'finalizado'}
+          disabled={juego.estado === 'finalizado' || congelado}
         />
         <StatsTable
           title={juego.visitante_nombre}
@@ -207,12 +215,12 @@ export default function AdminJuegoPage() {
           jugadores={jugadoresVisitante}
           stats={statsVisitante}
           onUpdate={(jId, field, val) => updateStat(jId, field, val, false)}
-          disabled={juego.estado === 'finalizado'}
+          disabled={juego.estado === 'finalizado' || congelado}
         />
       </div>
 
       {/* Actions */}
-      {juego.estado !== 'finalizado' && (
+      {juego.estado !== 'finalizado' && !congelado && (
         <div className="flex justify-end">
           <button onClick={handleSave} disabled={saving} className="btn-primary">
             <Save size={20} />

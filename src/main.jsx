@@ -16,7 +16,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           toastOptions={{
             duration: 3000,
             style: {
-              background: '#1f2937',
+              background: '#27272a',
               color: '#fff',
             },
             success: {

@@ -46,12 +46,12 @@ export const NAV_LINKS = {
 
 // Colores para gráficos
 export const CHART_COLORS = [
-  '#f97316', // primary
+  '#8b14c9', // primary
   '#3b82f6', // blue
   '#10b981', // green
   '#f59e0b', // yellow
   '#ef4444', // red
-  '#8b5cf6', // purple
+  '#f97316', // orange
   '#ec4899', // pink
   '#06b6d4', // cyan
 ]

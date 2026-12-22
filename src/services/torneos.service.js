@@ -1,4 +1,6 @@
 import { supabase } from '../config/supabase'
+import { getPagosByTorneo, vincularPagoConEquipo } from './pagos.service'
+import { MOTIVO_SUSPENSION, pagosPorEquipo, planificarPlayoffs, puedeJugarRegular } from '../utils/pagos'
 
 // ---- Temporadas ----
 
@@ -260,10 +262,6 @@ export const materializeInscripciones = async (torneoId) => {
     .eq('estado', 'aprobada')
   if (error) throw error
 
-  if (inscripciones.length < 3) {
-    throw new Error('Se necesitan al menos 3 equipos aprobados para iniciar el torneo')
-  }
-
   const equipoIds = []
 
   for (const insc of inscripciones) {
@@ -311,9 +309,43 @@ export const materializeInscripciones = async (torneoId) => {
       .from('inscripciones')
       .update({ equipo_id: equipo.id })
       .eq('id', insc.id)
+    await vincularPagoConEquipo(insc.id, equipo.id)
   }
 
   return equipoIds
+}
+
+// ---- Iniciar torneo con inscripcion publica ----
+
+/**
+ * Crea los equipos aprobados y genera el rol de juegos solo con los habilitados.
+ * Los que no han pagado inscripcion quedan en el torneo, pero sin juegos.
+ */
+export const iniciarTorneo = async (torneoId) => {
+  const [torneo, equipos, pagos, { data: aprobadas, error }] = await Promise.all([
+    getTorneoById(torneoId),
+    getTorneoEquipos(torneoId),
+    getPagosByTorneo(torneoId),
+    supabase.from('inscripciones').select('id').eq('torneo_id', torneoId).eq('estado', 'aprobada'),
+  ])
+  if (error) throw error
+
+  // Validar antes de crear equipos
+  const porEquipo = pagosPorEquipo(pagos)
+  const habilitados =
+    equipos.filter(te => puedeJugarRegular(torneo, porEquipo[te.equipo_id])).length +
+    aprobadas.filter(i => puedeJugarRegular(torneo, pagos.find(p => p.inscripcion_id === i.id))).length
+  if (habilitados < 3) {
+    throw new Error('Se necesitan al menos 3 equipos aprobados y con inscripcion pagada para iniciar el torneo')
+  }
+
+  const nuevos = await materializeInscripciones(torneoId)
+  if (nuevos.length > 0) await addTorneoEquipos(torneoId, nuevos)
+
+  const { newGames } = await regenerateCalendar(torneoId)
+  await updateTorneo(torneoId, { fase: 'regular' })
+
+  return { equipos: equipos.length + nuevos.length, habilitados, juegos: newGames }
 }
 
 // ---- Materializar UNA inscripcion (mid-torneo) ----
@@ -372,11 +404,10 @@ export const materializeSingleInscripcion = async (inscripcionId) => {
     .from('inscripciones')
     .update({ equipo_id: equipo.id })
     .eq('id', insc.id)
+  await vincularPagoConEquipo(insc.id, equipo.id)
 
   // Agregar al torneo
-  await supabase
-    .from('torneo_equipos')
-    .insert([{ torneo_id: insc.torneo_id, equipo_id: equipo.id, categoria_id: insc.categoria_id || null }])
+  await addTorneoEquipos(insc.torneo_id, [equipo.id], insc.categoria_id || null)
 
   return { equipoId: equipo.id, torneoId: insc.torneo_id, categoriaId: insc.categoria_id || null }
 }
@@ -392,12 +423,15 @@ export const regenerateCalendar = async (torneoId) => {
     .single()
   if (tErr) throw tErr
 
-  // 2. Obtener equipos del torneo con categoria
-  const { data: torneoEquipos, error: teErr } = await supabase
+  // 2. Obtener equipos del torneo con categoria (solo los que pueden jugar)
+  const { data: inscritos, error: teErr } = await supabase
     .from('torneo_equipos')
     .select('equipo_id, categoria_id')
     .eq('torneo_id', torneoId)
   if (teErr) throw teErr
+
+  const pagos = pagosPorEquipo(await getPagosByTorneo(torneoId))
+  const torneoEquipos = inscritos.filter(te => puedeJugarRegular(torneo, pagos[te.equipo_id]))
 
   const hasCategorias = torneoEquipos.some(te => te.categoria_id)
 
@@ -482,6 +516,55 @@ export const regenerateCalendar = async (torneoId) => {
     deletedGames: notFinalized.length,
     newGames: newGamesCreated,
   }
+}
+
+// ---- Sincronizar juegos con los pagos ----
+
+export const getJuegosParaPagos = async (torneoId) => {
+  const { data, error } = await supabase
+    .from('juegos')
+    .select('id, estado, notas, fase_juego, local_id:equipo_local_id, visitante_id:equipo_visitante_id')
+    .eq('torneo_id', torneoId)
+  if (error) throw error
+  return data
+}
+
+/**
+ * Ajusta los juegos al estado actual de los pagos:
+ * - Fase regular: regenera los juegos no jugados con los equipos habilitados.
+ * - Playoffs: suspende los juegos de equipos congelados y reactiva los demas.
+ * @returns {Promise<string>} - Resumen para mostrar al administrador
+ */
+export const sincronizarJuegosConPagos = async (torneo) => {
+  if (torneo.fase === 'regular') {
+    const r = await regenerateCalendar(torneo.id)
+    return `Rol de juegos actualizado: ${r.newGames} por jugar, ${r.preservedGames} finalizados sin cambios`
+  }
+
+  if (torneo.fase === 'playoffs') {
+    const [juegos, pagos] = await Promise.all([getJuegosParaPagos(torneo.id), getPagosByTorneo(torneo.id)])
+    const { suspender, reactivar } = planificarPlayoffs(torneo, juegos, pagos)
+
+    if (suspender.length > 0) {
+      const { error } = await supabase
+        .from('juegos')
+        .update({ estado: 'suspendido', notas: MOTIVO_SUSPENSION })
+        .in('id', suspender)
+      if (error) throw error
+    }
+    if (reactivar.length > 0) {
+      const { error } = await supabase
+        .from('juegos')
+        .update({ estado: 'programado', notas: null })
+        .in('id', reactivar)
+      if (error) throw error
+    }
+
+    if (reactivar.length > 0) return `${reactivar.length} juegos reactivados. Revisa que sus fechas sigan vigentes`
+    if (suspender.length > 0) return `${suspender.length} juegos suspendidos`
+  }
+
+  return 'Pago actualizado'
 }
 
 // ---- Conteo de juegos por torneo ----

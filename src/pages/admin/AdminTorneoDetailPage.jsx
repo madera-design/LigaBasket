@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
   ArrowLeft, Calendar, Trophy, Swords, Play, Check, Clock, MapPin,
-  ClipboardList, X, Eye, CheckCircle, XCircle, Pencil, FileText, Award, UserPlus, AlertTriangle, Tag,
+  ClipboardList, X, Eye, CheckCircle, XCircle, Pencil, FileText, Award, UserPlus, AlertTriangle, Tag, Wallet, Snowflake,
 } from 'lucide-react'
 import {
   getTorneoById,
@@ -12,30 +12,37 @@ import {
   createSeriesPlayoff,
   getSeriesPlayoff,
   updateSeriePlayoff,
-  addTorneoEquipos,
-  materializeInscripciones,
   materializeSingleInscripcion,
   regenerateCalendar,
+  iniciarTorneo,
+  getJuegosParaPagos,
 } from '../../services/torneos.service'
 import { createJuegosBulk } from '../../services/torneos.service'
 import { getJuegos } from '../../services/juegos.service'
 import { getInscripcionesByTorneo, updateInscripcion } from '../../services/inscripciones.service'
+import { getPagosByTorneo } from '../../services/pagos.service'
 import { calcularPosiciones } from '../../services/estadisticas.service'
 import {
   calculatePlayoffQualifiers,
   generatePlayoffBracket,
   generatePlayoffGames,
-  generateDoubleRoundRobin,
-  assignDatesAndSlots,
 } from '../../utils/tournamentScheduler'
-import { generateMultiCategoryCalendar } from '../../utils/tournamentScheduler'
+import {
+  MOTIVO_SUSPENSION,
+  calendarioDesfasado,
+  pagosPorEquipo,
+  puedeJugarPlayoffs,
+  puedeJugarRegular,
+} from '../../utils/pagos'
 import { FASES_TORNEO, ESTADOS_INSCRIPCION } from '../../utils/constants'
 import { getCategoriasByTorneo } from '../../services/categorias.service'
 import ConfirmModal from '../../components/ConfirmModal'
+import TabPagos from '../../components/admin/TabPagos'
 import toast from 'react-hot-toast'
 
 const TABS = [
   { key: 'inscripciones', label: 'Inscripciones', icon: ClipboardList },
+  { key: 'pagos', label: 'Pagos', icon: Wallet },
   { key: 'calendario', label: 'Calendario', icon: Calendar },
   { key: 'posiciones', label: 'Posiciones', icon: Trophy },
   { key: 'playoffs', label: 'Playoffs', icon: Swords },
@@ -45,6 +52,7 @@ export default function AdminTorneoDetailPage() {
   const { id } = useParams()
   const [torneo, setTorneo] = useState(null)
   const [equipos, setEquipos] = useState([])
+  const [pagos, setPagos] = useState([])
   const [stats, setStats] = useState({})
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState(null)
@@ -57,16 +65,18 @@ export default function AdminTorneoDetailPage() {
 
   const fetchTorneo = async () => {
     try {
-      const [torneoData, equiposData, statsData, categoriasData] = await Promise.all([
+      const [torneoData, equiposData, statsData, categoriasData, pagosData] = await Promise.all([
         getTorneoById(id),
         getTorneoEquipos(id),
         getTorneoGameStats(id),
         getCategoriasByTorneo(id),
+        getPagosByTorneo(id),
       ])
       setTorneo(torneoData)
       setEquipos(equiposData)
       setStats(statsData)
       setCategorias(categoriasData || [])
+      setPagos(pagosData)
       if (!activeTab) {
         setActiveTab(torneoData.fase === 'inscripcion' ? 'inscripciones' : 'calendario')
       }
@@ -129,7 +139,7 @@ export default function AdminTorneoDetailPage() {
           <div className="flex items-center gap-4 text-sm text-gray-500 mt-1 flex-wrap">
             <span className="flex items-center gap-1">
               <Calendar size={14} />
-              {new Date(torneo.fecha_inicio).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}
+              {new Date(torneo.fecha_inicio + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}
             </span>
             {torneo.lugar && (
               <span className="flex items-center gap-1">
@@ -184,7 +194,7 @@ export default function AdminTorneoDetailPage() {
 
       {/* Tabs */}
       <div className="border-b border-gray-200">
-        <div className="flex gap-0">
+        <div className="flex gap-0 overflow-x-auto">
           {visibleTabs.map(tab => {
             const Icon = tab.icon
             const isActive = activeTab === tab.key
@@ -263,7 +273,10 @@ export default function AdminTorneoDetailPage() {
 
       {/* Tab Content */}
       {activeTab === 'inscripciones' && (
-        <TabInscripciones torneo={torneo} onRefresh={fetchTorneo} categorias={categorias} selectedCategoriaId={selectedCategoriaId} />
+        <TabInscripciones torneo={torneo} equipos={equipos} pagos={pagos} onRefresh={fetchTorneo} categorias={categorias} selectedCategoriaId={selectedCategoriaId} />
+      )}
+      {activeTab === 'pagos' && (
+        <TabPagos torneo={torneo} equipos={equipos} pagos={pagos} onRefresh={fetchTorneo} categorias={categorias} selectedCategoriaId={selectedCategoriaId} />
       )}
       {activeTab === 'calendario' && <TabCalendario torneoId={id} categorias={categorias} selectedCategoriaId={selectedCategoriaId} />}
       {activeTab === 'posiciones' && <TabPosiciones torneoId={id} categorias={categorias} selectedCategoriaId={selectedCategoriaId} />}
@@ -271,6 +284,7 @@ export default function AdminTorneoDetailPage() {
         <TabPlayoffs
           torneo={torneo}
           equipos={equipos}
+          pagos={pagos}
           stats={stats}
           onRefresh={fetchTorneo}
           categorias={categorias}
@@ -283,7 +297,7 @@ export default function AdminTorneoDetailPage() {
 
 // ================= TAB INSCRIPCIONES =================
 
-function TabInscripciones({ torneo, onRefresh, categorias, selectedCategoriaId }) {
+function TabInscripciones({ torneo, equipos, pagos, onRefresh, categorias, selectedCategoriaId }) {
   const [inscripciones, setInscripciones] = useState([])
   const [loading, setLoading] = useState(true)
   const [selectedInsc, setSelectedInsc] = useState(null)
@@ -314,6 +328,14 @@ function TabInscripciones({ torneo, onRefresh, categorias, selectedCategoriaId }
   const pendientes = inscripciones.filter(i => i.estado === 'pendiente').length
   const aprobadas = inscripciones.filter(i => i.estado === 'aprobada').length
   const rechazadas = inscripciones.filter(i => i.estado === 'rechazada').length
+
+  // Equipos con derecho a entrar al rol de juegos al iniciar el torneo
+  const pagoEquipo = pagosPorEquipo(pagos)
+  const inscripcionHabilitada = (insc) => puedeJugarRegular(torneo, pagos.find(p => p.inscripcion_id === insc?.id))
+  const habilitados =
+    equipos.filter(te => puedeJugarRegular(torneo, pagoEquipo[te.equipo_id])).length +
+    inscripciones.filter(i => i.estado === 'aprobada' && inscripcionHabilitada(i)).length
+  const sinPagar = equipos.length + aprobadas - habilitados
 
   const handleUpdateEstado = async (id, estado) => {
     try {
@@ -348,38 +370,8 @@ function TabInscripciones({ torneo, onRefresh, categorias, selectedCategoriaId }
   const handleStartTorneo = async () => {
     setStarting(true)
     try {
-      const equipoResults = await materializeInscripciones(torneo.id)
-
-      // equipoResults is now [{id, categoriaId}, ...]
-      await addTorneoEquipos(torneo.id, equipoResults)
-
-      const hasCategorias = equipoResults.some(e => e.categoriaId)
-      const config = {
-        startDate: torneo.fecha_inicio,
-        gameDays: torneo.dias_juego,
-        timeSlots: torneo.horarios,
-        lugar: torneo.lugar,
-        temporadaId: torneo.temporada_id,
-        torneoId: torneo.id,
-      }
-
-      let games
-      if (hasCategorias) {
-        const teamCategoryPairs = equipoResults.map(e => ({
-          equipoId: e.id,
-          categoriaId: e.categoriaId,
-        }))
-        games = generateMultiCategoryCalendar(teamCategoryPairs, config)
-      } else {
-        const ids = equipoResults.map(e => e.id)
-        const { allRounds } = generateDoubleRoundRobin(ids)
-        games = assignDatesAndSlots(allRounds, config)
-      }
-
-      await createJuegosBulk(games)
-      await updateTorneo(torneo.id, { fase: 'regular' })
-
-      toast.success(`Torneo iniciado: ${equipoResults.length} equipos, ${games.length} juegos generados`)
+      const result = await iniciarTorneo(torneo.id)
+      toast.success(`Torneo iniciado: ${result.habilitados} de ${result.equipos} equipos en el rol, ${result.juegos} juegos generados`)
       setShowConfirmStart(false)
       onRefresh()
     } catch (error) {
@@ -389,14 +381,18 @@ function TabInscripciones({ torneo, onRefresh, categorias, selectedCategoriaId }
     }
   }
 
-  const handleAddToTorneo = async (inscripcionId) => {
+  const handleAddToTorneo = async (insc) => {
     setAddingToTorneo(true)
     try {
-      await materializeSingleInscripcion(inscripcionId)
-      const result = await regenerateCalendar(torneo.id)
-      toast.success(
-        `Equipo agregado. ${result.preservedGames} juegos preservados, ${result.deletedGames} eliminados, ${result.newGames} nuevos generados`
-      )
+      await materializeSingleInscripcion(insc.id)
+      if (inscripcionHabilitada(insc)) {
+        const result = await regenerateCalendar(torneo.id)
+        toast.success(
+          `Equipo agregado. ${result.preservedGames} juegos preservados, ${result.deletedGames} eliminados, ${result.newGames} nuevos generados`
+        )
+      } else {
+        toast.success('Equipo agregado. Entrara al rol de juegos cuando confirmes su pago de inscripcion')
+      }
       setConfirmAddInsc(null)
       fetchInscripciones()
       onRefresh()
@@ -479,21 +475,25 @@ function TabInscripciones({ torneo, onRefresh, categorias, selectedCategoriaId }
       </div>
 
       {/* Start tournament button */}
-      {torneo.fase === 'inscripcion' && aprobadas >= 3 && (
-        <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-center justify-between">
+      {torneo.fase === 'inscripcion' && habilitados >= 3 && (
+        <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-center justify-between gap-4">
           <div>
             <p className="font-medium text-green-800">Listo para iniciar</p>
-            <p className="text-sm text-green-600">{aprobadas} equipos aprobados. Se generara el calendario automaticamente.</p>
+            <p className="text-sm text-green-600">
+              {habilitados} equipos listos para jugar. Se generara el calendario automaticamente.
+              {sinPagar > 0 && ` ${sinPagar} aprobado(s) sin pagar inscripcion no entraran al rol de juegos hasta que registres su pago en la pestaña Pagos.`}
+            </p>
           </div>
-          <button onClick={() => setShowConfirmStart(true)} className="btn-primary flex items-center gap-2">
+          <button onClick={() => setShowConfirmStart(true)} className="btn-primary shrink-0">
             <Play size={18} /> Iniciar Torneo
           </button>
         </div>
       )}
 
-      {torneo.fase === 'inscripcion' && aprobadas < 3 && inscripciones.length > 0 && (
+      {torneo.fase === 'inscripcion' && habilitados < 3 && inscripciones.length > 0 && (
         <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
-          Se necesitan al menos 3 equipos aprobados para iniciar el torneo. Actualmente hay {aprobadas} aprobados.
+          Se necesitan al menos 3 equipos listos para jugar. Actualmente hay {habilitados}.
+          {sinPagar > 0 && ` Hay ${sinPagar} aprobado(s) sin pagar inscripcion: registra su pago en la pestaña Pagos.`}
         </div>
       )}
 
@@ -674,16 +674,18 @@ function TabInscripciones({ torneo, onRefresh, categorias, selectedCategoriaId }
         onClose={() => setShowConfirmStart(false)}
         onConfirm={handleStartTorneo}
         title="Iniciar Torneo"
-        message={`Se crearan ${aprobadas} equipos con sus jugadores y se generara el calendario con todos los partidos. ¿Deseas continuar?`}
+        message={`Se crearan ${aprobadas} equipos con sus jugadores y se generara el calendario con los ${habilitados} equipos listos para jugar.${sinPagar > 0 ? ` ${sinPagar} sin pagar inscripcion quedaran fuera del rol de juegos.` : ''} ¿Deseas continuar?`}
         confirmText={starting ? 'Iniciando...' : 'Iniciar'}
       />
 
       <ConfirmModal
         open={!!confirmAddInsc}
         onClose={() => setConfirmAddInsc(null)}
-        onConfirm={() => handleAddToTorneo(confirmAddInsc?.id)}
+        onConfirm={() => handleAddToTorneo(confirmAddInsc)}
         title="Agregar equipo al torneo"
-        message={`Se creara el equipo "${confirmAddInsc?.nombre_equipo}" con sus jugadores y se regenerara el calendario. Los juegos no jugados se eliminaran y se generaran nuevos incluyendo al nuevo equipo. Los juegos finalizados no se veran afectados. ¿Deseas continuar?`}
+        message={inscripcionHabilitada(confirmAddInsc)
+          ? `Se creara el equipo "${confirmAddInsc?.nombre_equipo}" con sus jugadores y se regenerara el calendario. Los juegos no jugados se eliminaran y se generaran nuevos incluyendo al nuevo equipo. Los juegos finalizados no se veran afectados. ¿Deseas continuar?`
+          : `Se creara el equipo "${confirmAddInsc?.nombre_equipo}" con sus jugadores. No ha pagado inscripcion, asi que no entrara al rol de juegos hasta que confirmes su pago. ¿Deseas continuar?`}
         confirmText={addingToTorneo ? 'Agregando...' : 'Agregar'}
       />
     </div>
@@ -962,11 +964,17 @@ function TabPosiciones({ torneoId, categorias, selectedCategoriaId }) {
 
 // ================= TAB PLAYOFFS =================
 
-function TabPlayoffs({ torneo, equipos, stats, onRefresh, categorias, selectedCategoriaId }) {
+function TabPlayoffs({ torneo, equipos, pagos, stats, onRefresh, categorias, selectedCategoriaId }) {
   const [series, setSeries] = useState([])
   const [loadingSeries, setLoadingSeries] = useState(true)
   const [showConfirmStart, setShowConfirmStart] = useState(false)
   const [generating, setGenerating] = useState(false)
+
+  const pagoEquipo = pagosPorEquipo(pagos)
+  const puedeSeguir = (equipoId) => puedeJugarPlayoffs(torneo, pagoEquipo[equipoId])
+  const conFianzaPendiente = equipos.filter(te =>
+    puedeJugarRegular(torneo, pagoEquipo[te.equipo_id]) && !puedeSeguir(te.equipo_id)
+  ).length
 
   const canStartPlayoffs = torneo.fase === 'regular' && stats.regulares > 0 && stats.regularesFinalizados === stats.regulares
 
@@ -988,6 +996,11 @@ function TabPlayoffs({ torneo, equipos, stats, onRefresh, categorias, selectedCa
   const handleStartPlayoffs = async () => {
     setGenerating(true)
     try {
+      if (calendarioDesfasado(torneo, equipos, await getJuegosParaPagos(torneo.id), pagos)) {
+        toast.error('El rol de juegos no corresponde a los pagos registrados. Actualizalo en la pestaña Pagos')
+        return
+      }
+
       const hasCategorias = categorias.length > 0
       const categoriasToProcess = hasCategorias ? categorias : [null]
 
@@ -1003,14 +1016,12 @@ function TabPlayoffs({ torneo, equipos, stats, onRefresh, categorias, selectedCa
 
       for (const cat of categoriasToProcess) {
         const catId = cat?.id || null
-        const standings = await calcularPosiciones(torneo.id, catId)
+        // Solo cuentan los equipos con derecho a participar
+        const standings = (await calcularPosiciones(torneo.id, catId))
+          .filter(s => puedeJugarRegular(torneo, pagoEquipo[s.equipo_id]))
         if (standings.length < 2) continue
 
-        const catEquipos = catId
-          ? equipos.filter(e => e.categoria_id === catId)
-          : equipos
-        const totalTeams = catEquipos.length || standings.length
-        const { qualified } = calculatePlayoffQualifiers(standings, totalTeams)
+        const { qualified } = calculatePlayoffQualifiers(standings, standings.length)
 
         if (qualified.length < 2) continue
 
@@ -1046,7 +1057,14 @@ function TabPlayoffs({ torneo, equipos, stats, onRefresh, categorias, selectedCa
         const gamesWithSerie = games.map(g => {
           const serie = createdSeries.find(s => s.numero_serie === g._serieNumber)
           const { _serieNumber, ...rest } = g
-          return { ...rest, serie_id: serie?.id || null }
+          // Clasificado sin fianza = congelado: sus juegos quedan suspendidos
+          const congelado = !puedeSeguir(rest.equipo_local_id) || !puedeSeguir(rest.equipo_visitante_id)
+          return {
+            ...rest,
+            serie_id: serie?.id || null,
+            estado: congelado ? 'suspendido' : 'programado',
+            notas: congelado ? MOTIVO_SUSPENSION : null,
+          }
         })
 
         await createJuegosBulk(gamesWithSerie)
@@ -1097,7 +1115,9 @@ function TabPlayoffs({ torneo, equipos, stats, onRefresh, categorias, selectedCa
           onClose={() => setShowConfirmStart(false)}
           onConfirm={handleStartPlayoffs}
           title="Iniciar Playoffs"
-          message="Se generaran las series de playoffs y los juegos correspondientes basados en la tabla de posiciones actual. ¿Deseas continuar?"
+          confirmText="Iniciar"
+          variant="warning"
+          message={`Se generaran las series de playoffs y los juegos correspondientes basados en la tabla de posiciones actual.${conFianzaPendiente > 0 ? ` Hay ${conFianzaPendiente} equipo(s) con fianza pendiente: los que clasifiquen quedaran congelados hasta que confirmes su pago.` : ''} ¿Deseas continuar?`}
         />
       </div>
     )
@@ -1124,7 +1144,7 @@ function TabPlayoffs({ torneo, equipos, stats, onRefresh, categorias, selectedCa
           <h3 className="text-sm font-bold text-gray-700 mb-3">{rondaLabel}</h3>
           <div className="grid gap-3 md:grid-cols-2">
             {seriesList.map(serie => (
-              <SerieCard key={serie.id} serie={serie} />
+              <SerieCard key={serie.id} serie={serie} puedeSeguir={puedeSeguir} />
             ))}
           </div>
         </div>
@@ -1133,7 +1153,15 @@ function TabPlayoffs({ torneo, equipos, stats, onRefresh, categorias, selectedCa
   )
 }
 
-function SerieCard({ serie }) {
+function CongeladoBadge() {
+  return (
+    <span className="badge-danger gap-1" title="No puede jugar por pagos pendientes">
+      <Snowflake size={12} /> Congelado
+    </span>
+  )
+}
+
+function SerieCard({ serie, puedeSeguir }) {
   const estadoBadge = {
     pendiente: 'bg-gray-100 text-gray-500',
     en_curso: 'bg-green-100 text-green-700',
@@ -1160,6 +1188,7 @@ function SerieCard({ serie }) {
               </div>
             )}
             <span className="text-sm text-gray-900">{serie.equipo_superior?.nombre_corto || serie.equipo_superior?.nombre || 'TBD'}</span>
+            {serie.equipo_superior && !puedeSeguir(serie.equipo_superior.id) && <CongeladoBadge />}
           </div>
           <span className="text-lg font-bold tabular-nums text-gray-900">{serie.victorias_superior}</span>
         </div>
@@ -1175,6 +1204,7 @@ function SerieCard({ serie }) {
               </div>
             )}
             <span className="text-sm text-gray-900">{serie.equipo_inferior?.nombre_corto || serie.equipo_inferior?.nombre || 'TBD'}</span>
+            {serie.equipo_inferior && !puedeSeguir(serie.equipo_inferior.id) && <CongeladoBadge />}
           </div>
           <span className="text-lg font-bold tabular-nums text-gray-900">{serie.victorias_inferior}</span>
         </div>

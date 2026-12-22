@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
+import { LEAGUE_LOGO, LEAGUE_NAME } from '../../config/branding'
 import { Eye, EyeOff, LogIn, ArrowLeft } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -48,9 +49,7 @@ export default function LoginPage() {
         <div className="card p-8">
           {/* Header */}
           <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-primary-100 rounded-full mb-4">
-              <span className="text-3xl">🏀</span>
-            </div>
+            <img src={LEAGUE_LOGO} alt={LEAGUE_NAME} className="w-32 h-32 mx-auto mb-4 object-contain shrink-0" />
             <h1 className="text-2xl font-bold text-gray-900">Panel de Administración</h1>
             <p className="text-gray-500 mt-1">Ingresa tus credenciales para continuar</p>
           </div>

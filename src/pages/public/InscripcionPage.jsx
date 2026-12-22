@@ -327,7 +327,7 @@ function InscripcionForm({ torneoId }) {
           toast.error(`La fecha de nacimiento es requerida para todos los jugadores en categoria ${cat.nombre}`)
           return false
         }
-        const anio = new Date(j.fecha_nacimiento).getFullYear()
+        const anio = new Date(j.fecha_nacimiento + 'T00:00:00').getFullYear()
         if (cat.anio_nacimiento_min && anio < cat.anio_nacimiento_min) {
           toast.error(`${j.nombre} ${j.apellido}: año de nacimiento ${anio} es menor al minimo permitido (${cat.anio_nacimiento_min})`)
           return false

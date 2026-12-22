@@ -8,10 +8,14 @@ import {
   Menu, 
   X,
   LogIn,
-  ClipboardList
+  ClipboardList,
+  MessageCircle
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
+import SponsorsBanner from '../SponsorsBanner'
+import { LEAGUE_LOGO, LEAGUE_NAME } from '../../config/branding'
+import { DEVELOPER_NAME, DEVELOPER_WHATSAPP_URL } from '../../config/developer'
 
 const navLinks = [
   { path: '/', label: 'Inicio', icon: Home },
@@ -35,11 +39,9 @@ export default function PublicLayout() {
           <div className="flex justify-between items-center h-16">
             {/* Logo */}
             <Link to="/" className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-primary-500 rounded-full flex items-center justify-center">
-                <span className="text-white font-bold text-lg">🏀</span>
-              </div>
+              <img src={LEAGUE_LOGO} alt={LEAGUE_NAME} className="w-14 h-14 object-contain shrink-0" />
               <span className="font-display text-2xl text-gray-900 hidden sm:block">
-                LIGA BASQUETBOL
+                {LEAGUE_NAME}
               </span>
             </Link>
 
@@ -136,18 +138,36 @@ export default function PublicLayout() {
         </div>
       </main>
 
+      <SponsorsBanner />
+
       {/* Footer */}
       <footer className="bg-gray-900 text-gray-400">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4">
             <div className="flex items-center gap-2">
-              <span className="text-2xl">🏀</span>
-              <span className="font-display text-white text-xl">LIGA BASQUETBOL</span>
+              <img src={LEAGUE_LOGO} alt={LEAGUE_NAME} className="w-14 h-14 object-contain shrink-0" />
+              <span className="font-display text-white text-xl">{LEAGUE_NAME}</span>
             </div>
-            <p className="text-sm">
-              © {new Date().getFullYear()} Madera Design
-            </p>
+            <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
+              <div>
+                <p className="font-medium text-white">¿Necesitas un sistema como este?</p>
+                <p className="text-sm">Páginas web y sistemas a la medida para ligas y negocios.</p>
+              </div>
+              <a
+                href={DEVELOPER_WHATSAPP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-primary shrink-0 focus:ring-offset-gray-900"
+              >
+                <MessageCircle size={18} />
+                Cotizar por WhatsApp
+              </a>
+            </div>
           </div>
+          <p className="mt-6 pt-6 border-t border-gray-800 text-sm text-center">
+            © {new Date().getFullYear()} {LEAGUE_NAME} · Desarrollado por{' '}
+            <span className="text-white">{DEVELOPER_NAME}</span>
+          </p>
         </div>
       </footer>
     </div>
