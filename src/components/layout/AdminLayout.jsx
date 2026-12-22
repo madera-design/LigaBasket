@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
+import { LEAGUE_LOGO, LEAGUE_NAME } from '../../config/branding'
 import toast from 'react-hot-toast'
 
 const adminLinks = [
@@ -52,9 +53,9 @@ export default function AdminLayout() {
       >
         <div className="flex flex-col flex-1 bg-gray-900">
           {/* Logo */}
-          <div className="flex items-center justify-between h-16 px-4 bg-gray-800">
+          <div className={`flex items-center justify-between h-16 bg-gray-800 ${collapsed ? 'px-1.5' : 'px-4'}`}>
             <div className="flex items-center gap-3">
-              <span className="text-2xl">🏀</span>
+              <img src={LEAGUE_LOGO} alt={LEAGUE_NAME} className="w-10 h-10 object-contain shrink-0" />
               {!collapsed && <span className="font-display text-white text-xl">ADMIN</span>}
             </div>
             <button
@@ -153,7 +154,7 @@ export default function AdminLayout() {
           <div className="relative flex flex-col w-64 bg-gray-900">
             <div className="flex items-center justify-between h-16 px-6 bg-gray-800">
               <div className="flex items-center gap-3">
-                <span className="text-2xl">🏀</span>
+                <img src={LEAGUE_LOGO} alt={LEAGUE_NAME} className="w-10 h-10 object-contain shrink-0" />
                 <span className="font-display text-white text-xl">ADMIN</span>
               </div>
               <button
@@ -209,7 +210,7 @@ export default function AdminLayout() {
             <Menu size={24} />
           </button>
           <div className="flex items-center gap-2 ml-4">
-            <span className="text-xl">🏀</span>
+            <img src={LEAGUE_LOGO} alt={LEAGUE_NAME} className="w-10 h-10 object-contain shrink-0" />
             <span className="font-display text-lg">ADMIN</span>
           </div>
         </header>

@@ -1,3 +1,5 @@
+import colors from 'tailwindcss/colors'
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -7,18 +9,20 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Colores personalizados para la liga
+        // Grises neutros, acordes al negro y plata del logo
+        gray: colors.zinc,
+        // Morado del logo
         primary: {
-          50: '#fff7ed',
-          100: '#ffedd5',
-          200: '#fed7aa',
-          300: '#fdba74',
-          400: '#fb923c',
-          500: '#f97316', // Principal
-          600: '#ea580c',
-          700: '#c2410c',
-          800: '#9a3412',
-          900: '#7c2d12',
+          50: '#faf5ff',
+          100: '#f3e5fd',
+          200: '#e6cafb',
+          300: '#d3a0f7',
+          400: '#b659ec',
+          500: '#8b14c9', // Principal
+          600: '#7409ab',
+          700: '#5e078b',
+          800: '#4a086c',
+          900: '#35064e',
         },
         court: {
           light: '#c9a66b', // Color cancha claro
@@ -32,7 +36,13 @@ export default {
       animation: {
         'bounce-slow': 'bounce 2s infinite',
         'pulse-fast': 'pulse 1s infinite',
-      }
+        marquee: 'marquee 60s linear infinite',
+      },
+      keyframes: {
+        marquee: {
+          to: { transform: 'translateX(-50%)' },
+        },
+      },
     },
   },
   plugins: [],

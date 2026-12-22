@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Trophy, Calendar, Users, X, ChevronRight, ChevronLeft, Clock, MapPin, Check, FileText, Award, Tag } from 'lucide-react'
+import { Plus, Trophy, Calendar, Users, X, ChevronRight, ChevronLeft, Clock, MapPin, Check, FileText, Award, Tag, Wallet } from 'lucide-react'
 import { getEquipos } from '../../services/equipos.service'
 import {
   createTemporada,
@@ -10,18 +10,19 @@ import {
   deleteTorneo,
   getTorneoGameStats,
   uploadReglamento,
+  regenerateCalendar,
 } from '../../services/torneos.service'
-import { createJuegosBulk } from '../../services/torneos.service'
+import { createPagos } from '../../services/pagos.service'
 import {
-  generateDoubleRoundRobin,
-  assignDatesAndSlots,
   calculateTournamentStats,
-  generateMultiCategoryCalendar,
   calculateMultiCategoryStats,
 } from '../../utils/tournamentScheduler'
 import { DIAS_SEMANA, FASES_TORNEO, CATEGORIAS_PREDEFINIDAS, GENEROS_CATEGORIA } from '../../utils/constants'
 import { createCategoriasBulk } from '../../services/categorias.service'
+import { puedeJugarRegular } from '../../utils/pagos'
+import { formatMoney } from '../../utils/formatters'
 import ConfirmModal from '../../components/ConfirmModal'
+import PagosCheckboxes from '../../components/admin/PagosCheckboxes'
 import toast from 'react-hot-toast'
 
 const STEPS_MANUAL = [
@@ -149,7 +150,7 @@ export default function AdminTorneoPage() {
                   <div className="flex items-center gap-4 text-sm text-gray-500 mb-3">
                     <span className="flex items-center gap-1">
                       <Calendar size={14} />
-                      {new Date(torneo.fecha_inicio).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })}
+                      {new Date(torneo.fecha_inicio + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })}
                     </span>
                     {torneo.lugar && (
                       <span className="flex items-center gap-1">
@@ -250,6 +251,8 @@ function TorneoWizard({ onClose, onComplete }) {
   const [premio1, setPremio1] = useState('')
   const [premio2, setPremio2] = useState('')
   const [premio3, setPremio3] = useState('')
+  const [costoInscripcion, setCostoInscripcion] = useState('')
+  const [costoFianza, setCostoFianza] = useState('')
   const [reglamentoFile, setReglamentoFile] = useState(null)
   const [fechaInscInicio, setFechaInscInicio] = useState('')
   const [fechaInscFin, setFechaInscFin] = useState('')
@@ -268,6 +271,13 @@ function TorneoWizard({ onClose, onComplete }) {
   const [equiposSeleccionados, setEquiposSeleccionados] = useState([])
   const [equiposPorCategoria, setEquiposPorCategoria] = useState({})
   const [categoriaActiva, setCategoriaActiva] = useState(null)
+  const [pagosEquipos, setPagosEquipos] = useState({})
+
+  const costos = {
+    costo_inscripcion: Number(costoInscripcion) || 0,
+    costo_fianza: Number(costoFianza) || 0,
+  }
+  const entraAlRol = (eqId) => puedeJugarRegular(costos, pagosEquipos[eqId])
 
   const wizardSteps = modoCreacion === 'inscripcion' ? STEPS_INSCRIPCION : STEPS_MANUAL
   const lastStep = wizardSteps.length - 1
@@ -336,7 +346,7 @@ function TorneoWizard({ onClose, onComplete }) {
 
   const canNext = () => {
     if (step === 0) {
-      const baseValid = nombre.trim() && fechaInicio
+      const baseValid = nombre.trim() && fechaInicio && costos.costo_inscripcion >= 0 && costos.costo_fianza >= 0
       if (usaCategorias && categorias.length === 0) return false
       if (modoCreacion === 'inscripcion') {
         return baseValid && fechaInscInicio && fechaInscFin && fechaInscFin >= fechaInscInicio
@@ -378,10 +388,10 @@ function TorneoWizard({ onClose, onComplete }) {
   const previewStats = (modoCreacion === 'manual' && step === lastStep)
     ? usaCategorias
       ? calculateMultiCategoryStats(
-          Object.fromEntries(categorias.map(c => [c.nombre, (equiposPorCategoria[c.nombre] || []).length])),
+          Object.fromEntries(categorias.map(c => [c.nombre, (equiposPorCategoria[c.nombre] || []).filter(entraAlRol).length])),
           diasJuego, horarios, fechaInicio
         )
-      : calculateTournamentStats(equiposSeleccionados.length, diasJuego, horarios, fechaInicio)
+      : calculateTournamentStats(equiposSeleccionados.filter(entraAlRol).length, diasJuego, horarios, fechaInicio)
     : null
 
   const handleGenerate = async () => {
@@ -405,6 +415,7 @@ function TorneoWizard({ onClose, onComplete }) {
         premio_1er_lugar: premio1 || null,
         premio_2do_lugar: premio2 || null,
         premio_3er_lugar: premio3 || null,
+        ...costos,
       }
 
       if (modoCreacion === 'inscripcion') {
@@ -471,40 +482,20 @@ function TorneoWizard({ onClose, onComplete }) {
             })
           }
           await addTorneoEquipos(torneo.id, equiposConCat)
-
-          // Generar calendario multi-categoria
-          const teamCategoryPairs = equiposConCat.map(eq => ({
-            equipoId: eq.id,
-            categoriaId: eq.categoriaId,
-          }))
-          const games = generateMultiCategoryCalendar(teamCategoryPairs, {
-            startDate: fechaInicio,
-            gameDays: diasJuego,
-            timeSlots: horarios,
-            lugar: lugar || null,
-            temporadaId: temporada.id,
-            torneoId: torneo.id,
-          })
-
-          await createJuegosBulk(games)
-          toast.success(`Torneo creado con ${games.length} juegos en ${categorias.length} categorias`)
         } else {
-          // Sin categorias: flujo original
           await addTorneoEquipos(torneo.id, equiposSeleccionados)
-
-          const { allRounds } = generateDoubleRoundRobin(equiposSeleccionados)
-          const games = assignDatesAndSlots(allRounds, {
-            startDate: fechaInicio,
-            gameDays: diasJuego,
-            timeSlots: horarios,
-            lugar: lugar || null,
-            temporadaId: temporada.id,
-            torneoId: torneo.id,
-          })
-
-          await createJuegosBulk(games)
-          toast.success(`Torneo creado con ${games.length} juegos`)
         }
+
+        // Registrar pagos y generar el rol de juegos con los equipos habilitados
+        const equipoIds = usaCategorias ? [...getEquiposAsignados()] : equiposSeleccionados
+        await createPagos(equipoIds.map(eqId => ({
+          torneo_id: torneo.id,
+          equipo_id: eqId,
+          inscripcion_pagada: !!pagosEquipos[eqId]?.inscripcion_pagada,
+          fianza_pagada: !!pagosEquipos[eqId]?.fianza_pagada,
+        })))
+        const { newGames } = await regenerateCalendar(torneo.id)
+        toast.success(`Torneo creado con ${newGames} juegos${usaCategorias ? ` en ${categorias.length} categorias` : ''}`)
 
         onComplete()
       }
@@ -581,6 +572,8 @@ function TorneoWizard({ onClose, onComplete }) {
               premio1={premio1} setPremio1={setPremio1}
               premio2={premio2} setPremio2={setPremio2}
               premio3={premio3} setPremio3={setPremio3}
+              costoInscripcion={costoInscripcion} setCostoInscripcion={setCostoInscripcion}
+              costoFianza={costoFianza} setCostoFianza={setCostoFianza}
               reglamentoFile={reglamentoFile} setReglamentoFile={setReglamentoFile}
               modoCreacion={modoCreacion} setModoCreacion={setModoCreacion}
               fechaInscInicio={fechaInscInicio} setFechaInscInicio={setFechaInscInicio}
@@ -612,6 +605,16 @@ function TorneoWizard({ onClose, onComplete }) {
               equiposAsignados={getEquiposAsignados()}
             />
           )}
+          {contentStep === 2 && modoCreacion === 'manual' && (
+            <PagosSeleccionados
+              equipos={equiposDisponibles.filter(e =>
+                usaCategorias ? getEquiposAsignados().has(e.id) : equiposSeleccionados.includes(e.id)
+              )}
+              pagos={pagosEquipos}
+              setPagos={setPagosEquipos}
+              entraAlRol={entraAlRol}
+            />
+          )}
           {((contentStep === 3 && modoCreacion === 'manual') || contentStep === 'preview-inscripcion') && (
             <StepPreview
               nombre={nombre}
@@ -619,6 +622,8 @@ function TorneoWizard({ onClose, onComplete }) {
               lugar={lugar}
               descripcion={descripcion}
               premio1={premio1} premio2={premio2} premio3={premio3}
+              costos={costos}
+              entraAlRol={entraAlRol}
               diasJuego={diasJuego}
               horarios={horarios}
               equipos={modoCreacion === 'manual'
@@ -693,6 +698,7 @@ function StepInfo({
   nombre, setNombre, fechaInicio, setFechaInicio, lugar, setLugar,
   descripcion, setDescripcion,
   premio1, setPremio1, premio2, setPremio2, premio3, setPremio3,
+  costoInscripcion, setCostoInscripcion, costoFianza, setCostoFianza,
   reglamentoFile, setReglamentoFile,
   modoCreacion, setModoCreacion,
   fechaInscInicio, setFechaInscInicio, fechaInscFin, setFechaInscFin,
@@ -926,6 +932,27 @@ function StepInfo({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Costos */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-2">
+          <Wallet size={14} className="inline mr-1" />
+          Costos por equipo
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="costo-inscripcion" className="block text-xs text-gray-500 mb-1">Pago de inscripción ($)</label>
+            <input id="costo-inscripcion" type="number" min="0" step="0.01" value={costoInscripcion}
+              onChange={(e) => setCostoInscripcion(e.target.value)} className="input text-sm" placeholder="Ej: 1500" />
+          </div>
+          <div>
+            <label htmlFor="costo-fianza" className="block text-xs text-gray-500 mb-1">Pago de fianza ($)</label>
+            <input id="costo-fianza" type="number" min="0" step="0.01" value={costoFianza}
+              onChange={(e) => setCostoFianza(e.target.value)} className="input text-sm" placeholder="Ej: 500" />
+          </div>
+        </div>
+        <p className="text-xs text-gray-400 mt-1">Deja en blanco o en 0 lo que no se cobre en este torneo.</p>
       </div>
 
       {/* Premios */}
@@ -1174,7 +1201,35 @@ function StepEquipos({ equipos, loading, seleccionados, toggle, usaCategorias, c
   )
 }
 
+function PagosSeleccionados({ equipos, pagos, setPagos, entraAlRol }) {
+  if (equipos.length === 0) return null
+  const fuera = equipos.filter(e => !entraAlRol(e.id)).length
+
+  return (
+    <div className="mt-5">
+      <h4 className="text-sm font-medium text-gray-700 mb-2">Pagos de los equipos seleccionados</h4>
+      <div className="border border-gray-200 rounded-xl divide-y divide-gray-100">
+        {equipos.map(equipo => (
+          <div key={equipo.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <span className="text-sm font-medium text-gray-900">{equipo.nombre}</span>
+            <PagosCheckboxes
+              value={pagos[equipo.id]}
+              onChange={(value) => setPagos(prev => ({ ...prev, [equipo.id]: value }))}
+            />
+          </div>
+        ))}
+      </div>
+      {fuera > 0 && (
+        <p className="text-xs text-yellow-700 mt-2">
+          {fuera} equipo(s) sin inscripción pagada no aparecerán en el rol de juegos hasta que confirmes su pago.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function StepPreview({
+  costos, entraAlRol,
   nombre, fechaInicio, lugar, descripcion,
   premio1, premio2, premio3,
   diasJuego, horarios, equipos, stats,
@@ -1220,6 +1275,11 @@ function StepPreview({
           </div>
         </div>
       )}
+
+      <div className="bg-gray-50 rounded-lg p-3 space-y-1 text-sm text-gray-600">
+        <p><span className="font-medium">Inscripción por equipo:</span> {costos.costo_inscripcion > 0 ? formatMoney(costos.costo_inscripcion) : 'No se cobra'}</p>
+        <p><span className="font-medium">Fianza por equipo:</span> {costos.costo_fianza > 0 ? formatMoney(costos.costo_fianza) : 'No se cobra'}</p>
+      </div>
 
       {reglamentoFile && (
         <div className="flex items-center gap-2 text-sm text-gray-600 bg-blue-50 rounded-lg p-3">
@@ -1422,6 +1482,7 @@ function StepPreview({
             <p className="text-sm text-yellow-800">
               Al confirmar se creara la temporada, el torneo y se generaran <strong>{stats?.totalGames || 0} juegos</strong> automaticamente en el calendario.
               {usaCategorias && categorias?.length > 0 && ` Los partidos se generaran por categoria, sin cruces entre ellas.`}
+              {equipos.some(e => !entraAlRol(e.id)) && ` ${equipos.filter(e => !entraAlRol(e.id)).length} equipo(s) sin inscripción pagada quedarán fuera del rol de juegos por ahora.`}
             </p>
           </div>
         </>

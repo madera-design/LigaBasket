@@ -1,11 +1,18 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, Pencil, Trash2, Search, X, Upload, Image, Power, Users } from 'lucide-react'
 import { getEquipos, createEquipo, updateEquipo, deleteEquipo, uploadEquipoLogo } from '../../services/equipos.service'
+import { addTorneoEquipos, getTorneos, regenerateCalendar } from '../../services/torneos.service'
+import { getCategoriasByTorneo } from '../../services/categorias.service'
+import { createPagos } from '../../services/pagos.service'
+import { puedeJugarRegular } from '../../utils/pagos'
 import { getJugadoresByEquipo } from '../../services/jugadores.service'
 import { formatFullName } from '../../utils/formatters'
 import { isValidEmail } from '../../utils/validators'
 import ConfirmModal from '../../components/ConfirmModal'
+import PagosCheckboxes from '../../components/admin/PagosCheckboxes'
 import toast from 'react-hot-toast'
+
+const SIN_TORNEO = { torneoId: '', categoriaId: '', pagos: {} }
 
 export default function AdminEquiposPage() {
   const [equipos, setEquipos] = useState([])
@@ -30,9 +37,51 @@ export default function AdminEquiposPage() {
   const [loadingRoster, setLoadingRoster] = useState(false)
   const fileInputRef = useRef(null)
 
+  // Alta del equipo en un torneo (opcional)
+  const [torneos, setTorneos] = useState([])
+  const [categorias, setCategorias] = useState([])
+  const [altaTorneo, setAltaTorneo] = useState(SIN_TORNEO)
+  const torneoAlta = torneos.find(t => t.id === altaTorneo.torneoId)
+
   useEffect(() => {
     fetchEquipos()
+    getTorneos()
+      .then(data => setTorneos(data.filter(t => ['inscripcion', 'regular'].includes(t.fase))))
+      .catch(() => toast.error('Error al cargar torneos'))
   }, [])
+
+  const handleSelectTorneo = async (torneoId) => {
+    setAltaTorneo({ ...SIN_TORNEO, torneoId })
+    setCategorias([])
+    if (!torneoId) return
+    try {
+      setCategorias(await getCategoriasByTorneo(torneoId))
+    } catch {
+      toast.error('Error al cargar categorias')
+      setAltaTorneo(SIN_TORNEO)
+    }
+  }
+
+  const agregarATorneo = async (equipoId) => {
+    try {
+      await addTorneoEquipos(torneoAlta.id, [equipoId], altaTorneo.categoriaId || null)
+      await createPagos([{
+        torneo_id: torneoAlta.id,
+        equipo_id: equipoId,
+        inscripcion_pagada: !!altaTorneo.pagos.inscripcion_pagada,
+        fianza_pagada: !!altaTorneo.pagos.fianza_pagada,
+      }])
+      if (torneoAlta.fase === 'regular' && puedeJugarRegular(torneoAlta, altaTorneo.pagos)) {
+        await regenerateCalendar(torneoAlta.id)
+      }
+      toast.success(`Equipo agregado a ${torneoAlta.nombre}`)
+    } catch (error) {
+      console.error(error)
+      toast.error(error.code === '23505'
+        ? 'El equipo ya esta en ese torneo. Actualiza sus pagos desde el detalle del torneo'
+        : 'El equipo se guardo, pero hubo un error al agregarlo al torneo. Revisa el detalle del torneo', { duration: 7000 })
+    }
+  }
 
   const fetchEquipos = async () => {
     try {
@@ -71,6 +120,8 @@ export default function AdminEquiposPage() {
       setLogoPreview(null)
     }
     setLogoFile(null)
+    setAltaTorneo(SIN_TORNEO)
+    setCategorias([])
     setShowModal(true)
   }
 
@@ -116,6 +167,10 @@ export default function AdminEquiposPage() {
       toast.error('El correo del delegado no es valido')
       return
     }
+    if (torneoAlta && categorias.length > 0 && !altaTorneo.categoriaId) {
+      toast.error('Selecciona la categoria del torneo')
+      return
+    }
 
     setSaving(true)
     try {
@@ -138,6 +193,8 @@ export default function AdminEquiposPage() {
       if (logoFile && equipoId) {
         await uploadEquipoLogo(equipoId, logoFile)
       }
+
+      if (torneoAlta) await agregarATorneo(equipoId)
 
       toast.success(editingEquipo ? 'Equipo actualizado' : 'Equipo creado')
       handleCloseModal()
@@ -452,6 +509,42 @@ export default function AdminEquiposPage() {
                     </div>
                   </div>
                 </div>
+
+                {/* Alta en torneo */}
+                {torneos.length > 0 && (
+                  <div className="space-y-3">
+                    <div>
+                      <label htmlFor="alta-torneo" className="label">Agregar a un torneo (opcional)</label>
+                      <select id="alta-torneo" value={altaTorneo.torneoId} onChange={(e) => handleSelectTorneo(e.target.value)} className="select">
+                        <option value="">Ninguno</option>
+                        {torneos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+                      </select>
+                    </div>
+                    {torneoAlta && (
+                      <>
+                        {categorias.length > 0 && (
+                          <div>
+                            <label htmlFor="alta-categoria" className="label">Categoría *</label>
+                            <select id="alta-categoria" value={altaTorneo.categoriaId}
+                              onChange={(e) => setAltaTorneo(prev => ({ ...prev, categoriaId: e.target.value }))} className="select">
+                              <option value="">Selecciona</option>
+                              {categorias.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                            </select>
+                          </div>
+                        )}
+                        <PagosCheckboxes value={altaTorneo.pagos}
+                          onChange={(pagos) => setAltaTorneo(prev => ({ ...prev, pagos }))} />
+                        <p className="text-xs text-gray-500">
+                          {!puedeJugarRegular(torneoAlta, altaTorneo.pagos)
+                            ? 'Sin inscripción pagada no aparecerá en el rol de juegos.'
+                            : torneoAlta.fase === 'regular'
+                              ? 'Entrará al rol de juegos: los juegos por disputar se generarán de nuevo, con nuevas fechas.'
+                              : 'Entrará al rol de juegos cuando inicies el torneo.'}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {/* Vista previa */}
                 <div className="p-4 bg-gray-50 rounded-lg">
